@@ -1,433 +1,86 @@
-# E-commerce REST API
+# ATD-2025 — E-commerce API (Start & Tests)
 
-A simple e-commerce REST API built with JavaScript and Express.js that allows users to register, login with JWT authentication, and perform checkouts with cash or credit card payments.
+This README is focused on how to start the API and run the K6 performance tests. It also shows short code snippets indicating where each required performance-test concept is implemented in the code.
 
-## Description
+**Start the API**
+- **Install dependencies:** `npm install`
+- **Start in development:** `npm run dev`
+- **Start in production:** `npm start`
+- **Base URL:** `http://localhost:3000`
 
-This API provides a complete e-commerce backend solution with the following features:
-- User registration and authentication using JWT tokens
-- Secure checkout process with payment method validation
-- Cash payments with 10% discount
-- Credit card payments with no discount
-- Health check endpoint for monitoring
-- Complete API documentation with Swagger UI
+**Run Performance Tests (k6)**
+- **Quick run (development):**
+  - `npm run test:performance:dev` — convenience script that runs the K6 test with 10 VUs for 15s and exports a dashboard snapshot.
+- **Run with web dashboard export (produces HTML):**
+  - `npx cross-env K6_WEB_DASHBOARD=true K6_WEB_DASHBOARD_PERIOD=2s K6_WEB_DASHBOARD_EXPORT=test/k6/report.html npm run k6:run`
+- **Direct k6 debug (single-VU):**
+  - `npx cross-env DEBUG=1 k6 run --vus 1 --duration 15s test/k6/checkout.test.js`
 
-## Installation
+- **Generated HTML report location (when using dashboard export):** `test/k6/report.html`
 
-1. Clone the repository:
-```bash
-git clone <repository-url>
-cd atd-2025
+**If you have k6 installed globally you can also run:**
 ```
-
-2. Install dependencies:
-```bash
-npm install
+k6 run --out web-dashboard test/k6/checkout.test.js
 ```
+and open the dashboard UI (default `http://localhost:6565`) or export a snapshot with the env vars shown above.
 
-## How to Run
+**Where the required concepts are applied (short snippets and explanation)**
 
-### Development Mode
-```bash
-npm run dev
-```
+- **Thresholds:** `test/k6/checkout.test.js` — options include thresholds for request timings.
+  - Snippet:
+    - `export const options = { stages: [{ duration: '5s', target: 5 }, { duration: '10s', target: 10 }, { duration: '5s', target: 0 }], thresholds: { http_req_duration: ['p(95)<2000'] } };`
 
-### Production Mode
-```bash
-npm start
-```
+- **Checks:** used after HTTP calls to assert status and response content.
+  - File: `test/k6/checkout.test.js`
+  - Snippet:
+    - `check(response, { 'Login: Status is 200': (r) => r.status === 200, 'Login: Token is present': (r) => { try { return r.json().data && r.json().data.token; } catch (e) { return false; } } });`
 
-The server will start on `http://localhost:3000` by default.
+- **Helpers:** small functions live in `test/k6/helpers/` (e.g. `generateRandomEmail.js`, `getBaseUrl.js`) and are imported by the main script to keep requests reusable.
+  - Example import in `test/k6/checkout.test.js`:
+    - `import { generateRandomEmail } from './helpers/generateRandomEmail.js';`
 
-## Rules
+- **Trends:** custom metrics to record durations for register/login/checkout.
+  - File: `test/k6/checkout.test.js`
+  - Snippet:
+    - `import { Trend } from 'k6/metrics'; const registerTrend = new Trend('register_duration'); registerTrend.add(response.timings.duration);`
 
-### Checkout Rules
-- **Payment Methods**: Only cash and credit card are accepted
-- **Cash Discount**: Cash payments receive a 10% discount
-- **Authentication**: Only authenticated users can perform checkout
-- **Product Validation**: Products must exist and have sufficient stock
+- **Faker:** `k6/x/faker` is used to generate unique user names.
+  - File: `test/k6/checkout.test.js`
+  - Snippet:
+    - `import * as faker from 'k6/x/faker'; const fakeGen = new faker.Faker(); const name = fakeGen.person.firstName();`
 
-### API Rules
-- **Endpoints**: Only 4 endpoints are available (login, register, checkout, healthcheck)
-- **Data Storage**: Everything runs in memory (no database)
-- **JWT Authentication**: Required for checkout endpoint
-- **Input Validation**: All inputs are validated for security
+- **Environment Variable:** the script reads `__ENV.BASE_URL` to allow testing against other targets.
+  - Snippet:
+    - `const baseUrl = __ENV.BASE_URL || 'http://localhost:3000';` (used in `test/k6/checkout.test.js`)
 
-## Data Already Existent
+- **Stages:** implemented in `options.stages` to ramp VUs.
+  - See the `options` snippet under Thresholds.
 
-### Users (3 default users)
-| ID | Email | Password | Name |
-|----|-------|----------|------|
-| 1 | john@example.com | password123 | John Doe |
-| 2 | jane@example.com | password456 | Jane Smith |
-| 3 | bob@example.com | password789 | Bob Johnson |
+- **Reuse of Response:** the login response token is extracted and reused for the checkout request's `Authorization` header.
+  - Snippet:
+    - `token = response.json().data.token;` then later `headers: { Authorization: `Bearer ${token}` }`
 
-### Products (3 default products)
-| ID | Name | Description | Price | Stock |
-|----|------|-------------|-------|-------|
-| 1 | Laptop | High-performance laptop for work and gaming | $999.99 | 50 |
-| 2 | Smartphone | Latest model smartphone with advanced features | $699.99 | 30 |
-| 3 | Headphones | Wireless noise-canceling headphones | $199.99 | 100 |
+- **Token Authentication:** checkout endpoint requires `Authorization: Bearer <token>` (implemented in `src/middleware/auth.js` and enforced by routes).
 
-## How to Use the REST API
+- **Data-Driven Testing:** test uses `__VU` / `__ITER` and Faker to produce unique users and payloads per virtual user/iteration.
+  - Snippet:
+    - `const email = generateRandomEmail();` where the helper uses `__VU`/`Date.now()` to guarantee uniqueness.
 
-### Base URL
-```
-http://localhost:3000
-```
+- **Groups:** the script uses `group('User Registration', ...)`, `group('User Login', ...)`, `group('Create Product', ...)` and `group('Checkout Create', ...)` to structure the flow and make results readable in the dashboard.
+  - Example: `group('User Registration', () => { ... });`
 
-### API Documentation
-Visit `http://localhost:3000/api-docs` for interactive Swagger documentation.
+If you need more detailed mappings (line numbers or extended snippets), tell me which concept you'd like expanded and I will add the exact code excerpt and file path.
 
-### Authentication
-Most endpoints require a JWT token in the Authorization header:
-```
-Authorization: Bearer <your-jwt-token>
-```
+---
 
-### Endpoints
+**Quick Troubleshooting**
+- If `checkout` fails with `Insufficient stock` during repeated runs, restart the server (`node src/app.js`) to reset in-memory products, or run the test script which now creates a dedicated product per run.
 
-#### 1. Register User
-**POST** `/auth/register`
+**Contact / Next steps**
+- If you want, I can:
+  - add a small script to reset products for local testing, or
+  - add an npm script to generate the HTML report automatically after a run.
 
-Register a new user account.
+---
 
-**Request Body:**
-```json
-{
-  "email": "user@example.com",
-  "password": "password123",
-  "name": "John Doe"
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "User registered successfully",
-  "data": {
-    "id": 4,
-    "email": "user@example.com",
-    "name": "John Doe",
-    "createdAt": "2024-01-01T00:00:00.000Z"
-  }
-}
-```
-
-#### 2. Login User
-**POST** `/auth/login`
-
-Authenticate user and receive JWT token.
-
-**Request Body:**
-```json
-{
-  "email": "john@example.com",
-  "password": "password123"
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "Login successful",
-  "data": {
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "user": {
-      "id": 1,
-      "email": "john@example.com",
-      "name": "John Doe",
-      "createdAt": "2024-01-01T00:00:00.000Z"
-    }
-  }
-}
-```
-
-#### 3. Checkout
-**POST** `/checkout`
-
-Process a checkout with items and payment method. **Requires authentication.**
-
-**Headers:**
-```
-Authorization: Bearer <your-jwt-token>
-```
-
-**Request Body:**
-```json
-{
-  "items": [
-    {
-      "productId": 1,
-      "quantity": 2
-    },
-    {
-      "productId": 3,
-      "quantity": 1
-    }
-  ],
-  "paymentMethod": "cash"
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "Checkout completed successfully",
-  "data": {
-    "id": 1640995200000,
-    "userId": 1,
-    "items": [
-      {
-        "productId": 1,
-        "productName": "Laptop",
-        "quantity": 2,
-        "unitPrice": 999.99,
-        "total": 1999.98
-      },
-      {
-        "productId": 3,
-        "productName": "Headphones",
-        "quantity": 1,
-        "unitPrice": 199.99,
-        "total": 199.99
-      }
-    ],
-    "paymentMethod": "cash",
-    "subtotal": 2199.97,
-    "discount": 219.997,
-    "total": 1979.973,
-    "status": "completed",
-    "createdAt": "2024-01-01T00:00:00.000Z"
-  }
-}
-```
-
-#### 4. Health Check
-**GET** `/health`
-
-Check the health status of the API.
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "API is healthy",
-  "data": {
-    "status": "healthy",
-    "timestamp": "2024-01-01T00:00:00.000Z",
-    "uptime": 123.45,
-    "memory": {
-      "rss": 12345678,
-      "heapTotal": 12345678,
-      "heapUsed": 12345678,
-      "external": 12345678
-    },
-    "environment": "development",
-    "data": {
-      "totalUsers": 3,
-      "totalProducts": 3
-    }
-  }
-}
-```
-
-#### 5. Get All Products
-**GET** `/products`
-
-Returns a list of all products. **Requires authentication.**
-
-**Headers:**
-```
-Authorization: Bearer <your-jwt-token>
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "id": 1,
-      "name": "Laptop",
-      "description": "High-performance laptop for work and gaming",
-      "price": 999.99,
-      "stock": 50,
-      "createdAt": "2024-01-01T00:00:00.000Z"
-    },
-    {
-      "id": 2,
-      "name": "Smartphone",
-      "description": "Latest model smartphone with advanced features",
-      "price": 699.99,
-      "stock": 30,
-      "createdAt": "2024-01-01T00:00:00.000Z"
-    },
-    {
-      "id": 3,
-      "name": "Headphones",
-      "description": "Wireless noise-canceling headphones",
-      "price": 199.99,
-      "stock": 100,
-      "createdAt": "2024-01-01T00:00:00.000Z"
-    }
-  ]
-}
-```
-
-#### 6. Create Product
-**POST** `/products`
-
-Creates a new product. **Requires authentication.**
-
-**Headers:**
-```
-Authorization: Bearer <your-jwt-token>
-```
-
-**Request Body:**
-```json
-{
-  "name": "Tablet",
-  "description": "Portable tablet device",
-  "price": 299.99,
-  "stock": 20
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": {
-    "id": 4,
-    "name": "Tablet",
-    "description": "Portable tablet device",
-    "price": 299.99,
-    "stock": 20,
-    "createdAt": "2024-01-01T00:00:00.000Z"
-  }
-}
-```
-
-### Example Usage with cURL
-
-#### Register a new user:
-```bash
-curl -X POST http://localhost:3000/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "newuser@example.com",
-    "password": "password123",
-    "name": "New User"
-  }'
-```
-
-#### Login:
-```bash
-curl -X POST http://localhost:3000/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "john@example.com",
-    "password": "password123"
-  }'
-```
-
-#### Checkout (replace TOKEN with actual JWT token):
-```bash
-curl -X POST http://localhost:3000/checkout \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer TOKEN" \
-  -d '{
-    "items": [
-      {
-        "productId": 1,
-        "quantity": 1
-      }
-    ],
-    "paymentMethod": "cash"
-  }'
-```
-
-#### Health check:
-```bash
-curl -X GET http://localhost:3000/health
-```
-
-#### Get all products (replace TOKEN with actual JWT token):
-```bash
-curl -X GET http://localhost:3000/products \
-  -H "Authorization: Bearer TOKEN"
-```
-
-#### Create a new product (replace TOKEN with actual JWT token):
-```bash
-curl -X POST http://localhost:3000/products \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer TOKEN" \
-  -d '{
-    "name": "Tablet",
-    "description": "Portable tablet device",
-    "price": 299.99,
-    "stock": 20
-  }'
-```
-
-### Error Responses
-
-All endpoints return consistent error responses:
-
-```json
-{
-  "success": false,
-  "message": "Error description"
-}
-```
-
-Common HTTP status codes:
-- `400` - Bad Request (validation errors)
-- `401` - Unauthorized (authentication required)
-- `403` - Forbidden (invalid token)
-- `404` - Not Found (endpoint not found)
-- `500` - Internal Server Error
-
-## Project Structure
-
-```
-src/
-├── controllers/          # Request handlers
-│   ├── AuthController.js
-│   ├── CheckoutController.js
-│   └── HealthController.js
-├── middleware/           # Custom middleware
-│   └── auth.js
-├── models/              # Data models
-│   ├── User.js
-│   └── Product.js
-├── routes/              # Route definitions
-│   ├── auth.js
-│   ├── checkout.js
-│   ├── health.js
-│   └── index.js
-├── services/            # Business logic
-│   ├── UserService.js
-│   └── CheckoutService.js
-└── app.js              # Main application file
-```
-
-## Technologies Used
-
-- **Node.js** - Runtime environment
-- **Express.js** - Web framework
-- **JWT** - Authentication tokens
-- **bcryptjs** - Password hashing
-- **Swagger UI** - API documentation
-- **CORS** - Cross-origin resource sharing
-- **YAML** - Swagger specification
-
-## License
-
-ISC License
+Generated HTML report path: `test/k6/report.html`
